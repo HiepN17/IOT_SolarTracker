@@ -1,314 +1,579 @@
-
 #include <Wire.h>
 #include <DIYables_LCD_I2C.h>
 #include <Servo.h>
 
-// ========================================
-//       SOLAR TRACKER - ARDUINO UNO
-//         2 LDR + SERVO + LCD I2C
-// ========================================
+/*
+  SOLAR TRACKER 2 TRUC
+  Arduino UNO R3
 
-// ===== KHAI BAO LCD =====
-DIYables_LCD_I2C lcd(0x27, 16, 2);
+  4 LDR + 2 Servo SG90 + LCD 1602 I2C
 
-// ===== KHAI BAO SERVO =====
+  LDR:
+    A0 = Tren trai
+    A1 = Tren phai
+    A2 = Duoi trai
+    A3 = Duoi phai
+
+  Servo:
+    D9  = Ngang
+    D10 = Doc
+
+  LCD:
+    SDA = SDA(Ar)/A4
+    SCL = SDL(Ar)/A5
+
+  Serial Monitor: 9600 baud
+
+  T = Test servo
+  A = Quay lai AUTO
+*/
+
+// ======================================
+// 1. KHAI BAO PHAN CUNG
+// ======================================
+
+const byte LDR_TL = A0;
+const byte LDR_TR = A1;
+const byte LDR_BL = A2;
+const byte LDR_BR = A3;
+
+const byte PIN_NGANG = 9;
+const byte PIN_DOC = 10;
+
+Servo servoNgang;
 Servo servoDoc;
 
-// ===== KHAI BAO CHAN =====
-const int LDR_TREN = A0;
-const int LDR_DUOI = A1;
-const int SERVO_PIN = 10;
+DIYables_LCD_I2C lcd(0x27, 16, 2);
 
-// ===== CAU HINH GOC =====
-int gocServo = 90;
+// ======================================
+// 2. GOC SERVO
+// ======================================
 
-const int GOC_MIN = 60;
-const int GOC_MAX = 120;
-const int GOC_MAC_DINH = 90;
+// Co the chinh rieng tung truc
+const int GOC_MAC_DINH_NGANG = 120;
+const int GOC_MAC_DINH_DOC = 120;
 
-// Doi thanh -1 neu servo quay nguoc
-const int CHIEU_SERVO = 1;
+int gocNgang = GOC_MAC_DINH_NGANG;
+int gocDoc = GOC_MAC_DINH_DOC;
 
-// ===== CAU HINH ANH SANG =====
-const int NGUONG_CAN_BANG = 50;
+// Gioi han mo rong - can dam bao khong ket
+const int NGANG_MIN = 10;
+const int NGANG_MAX = 170;
 
-// Nguong bat dau xac dinh troi toi
+const int DOC_MIN = 10;
+const int DOC_MAX = 170;
+
+// Doi 1 thanh -1 neu quay nguoc
+const int CHIEU_NGANG = 1;
+const int CHIEU_DOC = 1;
+
+// ======================================
+// 3. CAM BIEN ANH SANG
+// ======================================
+
+const int NGUONG_CAN_BANG = 65;
 const int NGUONG_TOI = 50;
-
-// Nguong thoat che do troi toi
-// Cao hon nguong toi de tranh nhap nhay
 const int NGUONG_SANG_LAI = 80;
 
-// ===== BO LOC CAM BIEN =====
-float ldrTrenLoc = 0;
-float ldrDuoiLoc = 0;
-
-// He so loc: 0 < ALPHA <= 1
-const float ALPHA = 0.25;
-
-// ===== CHU KY HOAT DONG =====
-const unsigned long CHU_KY_DOC = 20;
-const unsigned long CHU_KY_LCD = 300;
-const unsigned long CHU_KY_SERIAL = 500;
-
-// Troi toi lien tuc 5 giay
 const unsigned long THOI_GIAN_TOI = 5000;
 
-// ===== BIEN THOI GIAN =====
-unsigned long lanDocCuoi = 0;
-unsigned long lanServoCuoi = 0;
-unsigned long lanLCDCuoi = 0;
-unsigned long lanSerialCuoi = 0;
+const float ALPHA = 0.30;
+
+float TL = 0;
+float TR = 0;
+float BL = 0;
+float BR = 0;
+
+int lechNgang = 0;
+int lechDoc = 0;
+int anhSangTB = 0;
+
+// ======================================
+// 4. TOC DO
+// ======================================
+
+const unsigned long CHU_KY_LDR = 20;
+
+const unsigned long TOC_DO_NGANG = 24;
+
+// Doc giu nguyen
+const unsigned long TOC_DO_DOC = 20;
+
+// Chong dao chieu ngang
+const unsigned long CHONG_DAO_CHIEU = 100;
+
+const unsigned long CHU_KY_LCD = 300;
+const unsigned long CHU_KY_SERIAL = 500;
+const unsigned long CHU_KY_DOI_LCD = 2000;
+
+// ======================================
+// 5. BIEN THOI GIAN
+// ======================================
+
+unsigned long lastLDR = 0;
+unsigned long lastNgang = 0;
+unsigned long lastDocServo = 0;
+unsigned long lastLCD = 0;
+unsigned long lastSerial = 0;
+unsigned long lastDoiTrang = 0;
+
 unsigned long batDauToi = 0;
 
-// ===== BIEN TRANG THAI =====
-int huongDiChuyen = 0;
-unsigned long thoiGianServo = 25;
+// Bo nho chong dao chieu
+unsigned long batDauHuongMoi = 0;
 
-bool dangToi = false;
+int huongNgangXacNhan = 0;
+int huongNgangDeXuat = 0;
+
+// ======================================
+// 6. BIEN TRANG THAI
+// ======================================
+
+// 0 = AUTO
+// 1 = LOW
+// 2 = NIGHT
+byte trangThai = 0;
+
+byte trangLCD = 0;
+
+bool dangChoToi = false;
 bool cheDoNight = false;
 
-// ========================================
-// HAM DOC VA LOC LDR
-// ========================================
+int huongDoc = 0;
+int buocDoc = 0;
 
-void capNhatLDR() {
-  int tren = analogRead(LDR_TREN);
-  int duoi = analogRead(LDR_DUOI);
+// ======================================
+// 7. DOC VA LOC LDR
+// ======================================
 
-  ldrTrenLoc += ALPHA * (tren - ldrTrenLoc);
-  ldrDuoiLoc += ALPHA * (duoi - ldrDuoiLoc);
+void docLDR() {
+  TL += ALPHA * (analogRead(LDR_TL) - TL);
+  TR += ALPHA * (analogRead(LDR_TR) - TR);
+  BL += ALPHA * (analogRead(LDR_BL) - BL);
+  BR += ALPHA * (analogRead(LDR_BR) - BR);
 }
 
-// ========================================
-// HAM KIEM TRA ANH SANG YEU
-// ========================================
+// ======================================
+// 8. TINH BUOC SERVO DOC
+// ======================================
 
-void kiemTraTroiToi(unsigned long hienTai) {
+int tinhBuocDoc(int doLech) {
 
-  int anhSangTB =
-    (int)((ldrTrenLoc + ldrDuoiLoc) / 2);
+  if (doLech <= NGUONG_CAN_BANG)
+    return 0;
+
+  if (doLech >= 350)
+    return 3;
+
+  if (doLech >= 180)
+    return 2;
+
+  return 1;
+}
+
+// ======================================
+// 9. KIEM TRA ANH SANG
+// ======================================
+
+void kiemTraAnhSang(unsigned long now) {
+
+  anhSangTB = (int)((TL + TR + BL + BR) / 4);
 
   if (anhSangTB < NGUONG_TOI) {
 
-    if (!dangToi) {
-      dangToi = true;
-      batDauToi = hienTai;
+    if (!dangChoToi) {
+      dangChoToi = true;
+      batDauToi = now;
     }
 
-    if (hienTai - batDauToi >= THOI_GIAN_TOI) {
+    if (now - batDauToi >= THOI_GIAN_TOI) {
       cheDoNight = true;
     }
-
   }
   else if (anhSangTB >= NGUONG_SANG_LAI) {
 
-    dangToi = false;
+    dangChoToi = false;
     cheDoNight = false;
   }
-  else {
-    // Vung trung gian 50-79
-    // Khong xac nhan toi them
-    // Neu da vao NIGHT thi tiep tuc giu NIGHT
+  else if (!cheDoNight) {
 
-    if (!cheDoNight) {
-      dangToi = false;
-    }
+    dangChoToi = false;
+  }
+
+  if (cheDoNight)
+    trangThai = 2;
+  else if (anhSangTB < NGUONG_SANG_LAI)
+    trangThai = 1;
+  else
+    trangThai = 0;
+}
+
+// ======================================
+// 10. XAC NHAN HUONG NGANG
+// ======================================
+
+void xacNhanHuongNgang(int huongMoi,
+                       unsigned long now) {
+
+  // Khong co huong can quay:
+  // dung ngay, tranh dao dong
+  if (huongMoi == 0) {
+    huongNgangDeXuat = 0;
+    huongNgangXacNhan = 0;
+    batDauHuongMoi = now;
+    return;
+  }
+
+  // Khi huong de xuat thay doi,
+  // bat dau dem 100ms
+  if (huongMoi != huongNgangDeXuat) {
+
+    huongNgangDeXuat = huongMoi;
+    batDauHuongMoi = now;
+  }
+
+  // Chi xac nhan neu huong giu on dinh
+  if (now - batDauHuongMoi >= CHONG_DAO_CHIEU) {
+    huongNgangXacNhan = huongMoi;
   }
 }
 
-// ========================================
-// HAM XAC DINH HUONG VA TOC DO
-// ========================================
+// ======================================
+// 11. XU LY ANH SANG
+// ======================================
 
-void tinhToanDieuKhien() {
+void xuLyAnhSang(unsigned long now) {
 
-  int chenhLech =
-    (int)(ldrTrenLoc - ldrDuoiLoc);
+  int tren = (int)((TL + TR) / 2);
+  int duoi = (int)((BL + BR) / 2);
 
-  int doLech = abs(chenhLech);
+  int trai = (int)((TL + BL) / 2);
+  int phai = (int)((TR + BR) / 2);
 
-  huongDiChuyen = 0;
+  lechDoc = tren - duoi;
+  lechNgang = trai - phai;
 
-  // ===== CHE DO TROI TOI =====
+  huongDoc = 0;
+  buocDoc = 0;
+
+  // ===== NIGHT: VE 120 DO =====
   if (cheDoNight) {
 
-    if (gocServo < GOC_MAC_DINH) {
-      huongDiChuyen = 1;
-    }
-    else if (gocServo > GOC_MAC_DINH) {
-      huongDiChuyen = -1;
-    }
+    int huongVeNgang = 0;
 
-    thoiGianServo = 25;
+    if (gocNgang < GOC_MAC_DINH_NGANG)
+      huongVeNgang = 1;
+    else if (gocNgang > GOC_MAC_DINH_NGANG)
+      huongVeNgang = -1;
+
+    // Bo qua bo loc doi chieu khi ve goc goc
+    huongNgangXacNhan = huongVeNgang;
+    huongNgangDeXuat = huongVeNgang;
+    batDauHuongMoi = now;
+
+    if (gocDoc < GOC_MAC_DINH_DOC)
+      huongDoc = 1;
+    else if (gocDoc > GOC_MAC_DINH_DOC)
+      huongDoc = -1;
+
+    buocDoc = 1;
     return;
   }
 
-  // ===== ANH SANG YEU =====
-  if (dangToi) {
+  // ===== LOW: GIU NGUYEN =====
+  if (trangThai == 1) {
+
+    xacNhanHuongNgang(0, now);
     return;
   }
 
-  int anhSangTB =
-    (int)((ldrTrenLoc + ldrDuoiLoc) / 2);
+  // ===== TRUC DOC =====
+  buocDoc = tinhBuocDoc(abs(lechDoc));
 
-  if (anhSangTB < NGUONG_SANG_LAI) {
-    return;
-  }
+  if (buocDoc > 0) {
 
-  // ===== VUNG CAN BANG =====
-  if (doLech <= NGUONG_CAN_BANG) {
-    return;
-  }
-
-  // ===== XAC DINH HUONG =====
-  if (chenhLech > 0) {
-    huongDiChuyen = CHIEU_SERVO;
-  }
-  else {
-    huongDiChuyen = -CHIEU_SERVO;
+    if (lechDoc > 0)
+      huongDoc = CHIEU_DOC;
+    else
+      huongDoc = -CHIEU_DOC;
   }
 
-  // ===== DIEU CHINH TOC DO =====
-  if (doLech >= 300) {
-    thoiGianServo = 15;  // Nhanh
-  }
-  else if (doLech >= 150) {
-    thoiGianServo = 25;  // Trung binh
-  }
-  else {
-    thoiGianServo = 45;  // Cham, muot
-  }
+  // ===== TRUC NGANG =====
+  int huongMoi = 0;
+
+  if (lechNgang > NGUONG_CAN_BANG)
+    huongMoi = -CHIEU_NGANG;
+  else if (lechNgang < -NGUONG_CAN_BANG)
+    huongMoi = CHIEU_NGANG;
+
+  xacNhanHuongNgang(huongMoi, now);
 }
 
-// ========================================
-// HAM DIEU KHIEN SERVO
-// ========================================
+// ======================================
+// 12. CAP NHAT SERVO NGANG
+// ======================================
 
-void dieuKhienServo(unsigned long hienTai) {
+void capNhatNgang(unsigned long now) {
 
-  if (huongDiChuyen == 0) {
+  if (huongNgangXacNhan == 0)
     return;
-  }
 
-  if (hienTai - lanServoCuoi < thoiGianServo) {
+  if (now - lastNgang < TOC_DO_NGANG)
     return;
-  }
 
-  lanServoCuoi = hienTai;
+  lastNgang = now;
 
   int gocMoi = constrain(
-    gocServo + huongDiChuyen,
-    GOC_MIN,
-    GOC_MAX
+    gocNgang + huongNgangXacNhan,
+    NGANG_MIN,
+    NGANG_MAX
   );
 
-  if (gocMoi != gocServo) {
+  if (gocMoi != gocNgang) {
 
-    gocServo = gocMoi;
-
-    servoDoc.write(gocServo);
+    gocNgang = gocMoi;
+    servoNgang.write(gocNgang);
   }
 }
 
-// ========================================
-// HAM HIEN THI LCD
-// ========================================
+// ======================================
+// 13. CAP NHAT SERVO DOC
+// ======================================
 
-void hienThiLCD() {
+void capNhatDoc(unsigned long now) {
 
-  // ===== DONG 1 =====
-  lcd.setCursor(0, 0);
+  if (huongDoc == 0 || buocDoc == 0)
+    return;
 
-  if (cheDoNight) {
-    lcd.print("NIGHT ");
+  if (now - lastDocServo < TOC_DO_DOC)
+    return;
+
+  lastDocServo = now;
+
+  int gocMoi = constrain(
+    gocDoc + huongDoc * buocDoc,
+    DOC_MIN,
+    DOC_MAX
+  );
+
+  if (gocMoi != gocDoc) {
+
+    gocDoc = gocMoi;
+    servoDoc.write(gocDoc);
   }
-  else if (dangToi) {
-    lcd.print("LOW   ");
+}
+
+// ======================================
+// 14. HIEN THI LCD
+// ======================================
+
+void hienThiLCD(unsigned long now) {
+
+  if (now - lastDoiTrang >= CHU_KY_DOI_LCD) {
+
+    lastDoiTrang = now;
+    trangLCD = !trangLCD;
   }
-  else {
-    lcd.print("AUTO  ");
-  }
 
-  lcd.print("GOC:");
-
-  if (gocServo < 100) {
-    lcd.print("0");
-  }
-
-  lcd.print(gocServo);
-  lcd.print("  ");
-
-  // ===== DONG 2 =====
-  lcd.setCursor(0, 1);
-
-  // Tao chuoi dung 16 ky tu
+  char dong1[17];
   char dong2[17];
 
-  snprintf(
-    dong2,
-    sizeof(dong2),
-    "T:%-4d D:%-4d  ",
-    (int)ldrTrenLoc,
-    (int)ldrDuoiLoc
-  );
+  if (trangLCD == 0) {
 
-  lcd.print(dong2);
+    const char* mode = "AUTO";
+
+    if (trangThai == 1)
+      mode = "LOW";
+
+    if (trangThai == 2)
+      mode = "NIGHT";
+
+    snprintf(dong1, sizeof(dong1),
+             "%-5s N:%03d",
+             mode, gocNgang);
+
+    snprintf(dong2, sizeof(dong2),
+             "GOC DOC: %03d",
+             gocDoc);
+  }
+  else {
+
+    snprintf(dong1, sizeof(dong1),
+             "TL:%04d TR:%04d",
+             (int)TL, (int)TR);
+
+    snprintf(dong2, sizeof(dong2),
+             "BL:%04d BR:%04d",
+             (int)BL, (int)BR);
+  }
+
+  char hang1[17];
+  char hang2[17];
+
+  snprintf(hang1, sizeof(hang1),
+           "%-16s", dong1);
+
+  snprintf(hang2, sizeof(hang2),
+           "%-16s", dong2);
+
+  lcd.setCursor(0, 0);
+  lcd.print(hang1);
+
+  lcd.setCursor(0, 1);
+  lcd.print(hang2);
 }
 
-// ========================================
-// HAM HIEN THI SERIAL
-// ========================================
+// ======================================
+// 15. HIEN THI SERIAL
+// ======================================
 
 void hienThiSerial() {
 
-  int chenhLech =
-    (int)(ldrTrenLoc - ldrDuoiLoc);
+  Serial.print("TL:");
+  Serial.print((int)TL);
 
-  Serial.print("LDR TREN: ");
-  Serial.print((int)ldrTrenLoc);
+  Serial.print(" TR:");
+  Serial.print((int)TR);
 
-  Serial.print(" | LDR DUOI: ");
-  Serial.print((int)ldrDuoiLoc);
+  Serial.print(" BL:");
+  Serial.print((int)BL);
 
-  Serial.print(" | LECH: ");
-  Serial.print(chenhLech);
+  Serial.print(" BR:");
+  Serial.print((int)BR);
 
-  Serial.print(" | GOC: ");
-  Serial.print(gocServo);
+  Serial.print(" | T-D:");
+  Serial.print(lechDoc);
 
-  Serial.print(" | TRANG THAI: ");
+  Serial.print(" | L-R:");
+  Serial.print(lechNgang);
 
-  if (cheDoNight) {
+  Serial.print(" | NGANG:");
+  Serial.print(gocNgang);
+
+  Serial.print(" | DOC:");
+  Serial.print(gocDoc);
+
+  Serial.print(" | MODE:");
+
+  if (trangThai == 2)
     Serial.println("NIGHT");
-  }
-  else if (dangToi) {
-    Serial.println("LOW LIGHT");
-  }
-  else if (huongDiChuyen > 0) {
-    Serial.println("TANG GOC");
-  }
-  else if (huongDiChuyen < 0) {
-    Serial.println("GIAM GOC");
-  }
-  else {
-    Serial.println("CAN BANG");
-  }
+  else if (trangThai == 1)
+    Serial.println("LOW");
+  else
+    Serial.println("AUTO");
 }
 
-// ========================================
-// SETUP
-// ========================================
+// ======================================
+// 16. TEST HAI SERVO
+// ======================================
+
+void diChuyenTest(int dichNgang, int dichDoc) {
+
+  dichNgang = constrain(
+    dichNgang, NGANG_MIN, NGANG_MAX
+  );
+
+  dichDoc = constrain(
+    dichDoc, DOC_MIN, DOC_MAX
+  );
+
+  unsigned long mocNgang = millis();
+  unsigned long mocDoc = millis();
+
+  while (gocNgang != dichNgang ||
+         gocDoc != dichDoc) {
+
+    unsigned long now = millis();
+
+    if (gocNgang != dichNgang &&
+        now - mocNgang >= TOC_DO_NGANG) {
+
+      mocNgang = now;
+
+      gocNgang +=
+        (gocNgang < dichNgang) ? 1 : -1;
+
+      servoNgang.write(gocNgang);
+    }
+
+    if (gocDoc != dichDoc &&
+        now - mocDoc >= TOC_DO_DOC) {
+
+      mocDoc = now;
+
+      gocDoc +=
+        (gocDoc < dichDoc) ? 1 : -1;
+
+      servoDoc.write(gocDoc);
+    }
+  }
+
+  Serial.print("TEST N:");
+  Serial.print(gocNgang);
+
+  Serial.print(" D:");
+  Serial.println(gocDoc);
+
+  delay(1000);
+}
+
+void testServo() {
+
+  Serial.println("=== TEST 2 SERVO ===");
+
+  diChuyenTest(
+    GOC_MAC_DINH_NGANG,
+    GOC_MAC_DINH_DOC
+  );
+
+  diChuyenTest(NGANG_MIN, DOC_MIN);
+
+  diChuyenTest(
+    GOC_MAC_DINH_NGANG,
+    GOC_MAC_DINH_DOC
+  );
+
+  diChuyenTest(NGANG_MAX, DOC_MAX);
+
+  diChuyenTest(
+    GOC_MAC_DINH_NGANG,
+    GOC_MAC_DINH_DOC
+  );
+
+  huongNgangXacNhan = 0;
+  huongNgangDeXuat = 0;
+  huongDoc = 0;
+  buocDoc = 0;
+
+  unsigned long now = millis();
+
+  lastLDR = now;
+  lastNgang = now;
+  lastDocServo = now;
+  lastLCD = now;
+  lastSerial = now;
+
+  batDauHuongMoi = now;
+  dangChoToi = false;
+  cheDoNight = false;
+
+  Serial.println("TEST HOAN THANH");
+  Serial.println("TIEP TUC AUTO");
+}
+
+// ======================================
+// 17. SETUP
+// ======================================
 
 void setup() {
 
   Serial.begin(9600);
 
-  // Khoi tao cam bien
-  ldrTrenLoc = analogRead(LDR_TREN);
-  ldrDuoiLoc = analogRead(LDR_DUOI);
+  TL = analogRead(LDR_TL);
+  TR = analogRead(LDR_TR);
+  BL = analogRead(LDR_BL);
+  BR = analogRead(LDR_BR);
 
-  // Khoi tao LCD
   lcd.init();
   lcd.backlight();
 
@@ -318,53 +583,66 @@ void setup() {
   lcd.setCursor(0, 1);
   lcd.print("SYSTEM START");
 
-  // Khoi tao servo
-  servoDoc.attach(SERVO_PIN);
-  servoDoc.write(gocServo);
+  servoNgang.attach(PIN_NGANG);
+  servoDoc.attach(PIN_DOC);
+
+  servoNgang.write(gocNgang);
+  servoDoc.write(gocDoc);
 
   delay(1500);
-
   lcd.clear();
 
-  Serial.println("=== SOLAR TRACKER READY ===");
+  Serial.println("=======================");
+  Serial.println("SOLAR TRACKER 2 TRUC");
+  Serial.println("4 LDR + 2 SERVO + LCD");
+  Serial.println("=======================");
+
+  Serial.println("GOC MAC DINH: 120");
+  Serial.println("NGANG: 1 DO / 24MS");
+  Serial.println("DOC: 1-3 DO / 20MS");
+  Serial.println("CHONG DAO CHIEU: 100MS");
+  Serial.println("GUI T DE TEST");
 }
 
-// ========================================
-// LOOP
-// ========================================
+// ======================================
+// 18. LOOP
+// ======================================
 
 void loop() {
 
-  unsigned long hienTai = millis();
+  unsigned long now = millis();
 
-  // ===== DOC LDR =====
-  if (hienTai - lanDocCuoi >= CHU_KY_DOC) {
+  if (Serial.available() > 0) {
 
-    lanDocCuoi = hienTai;
+    char lenh = Serial.read();
 
-    capNhatLDR();
-
-    kiemTraTroiToi(hienTai);
-
-    tinhToanDieuKhien();
+    if (lenh == 'T' || lenh == 't') {
+      testServo();
+      return;
+    }
   }
 
-  // ===== DIEU KHIEN SERVO =====
-  dieuKhienServo(hienTai);
+  if (now - lastLDR >= CHU_KY_LDR) {
 
-  // ===== CAP NHAT LCD =====
-  if (hienTai - lanLCDCuoi >= CHU_KY_LCD) {
+    lastLDR = now;
 
-    lanLCDCuoi = hienTai;
-
-    hienThiLCD();
+    docLDR();
+    kiemTraAnhSang(now);
+    xuLyAnhSang(now);
   }
 
-  // ===== SERIAL MONITOR =====
-  if (hienTai - lanSerialCuoi >= CHU_KY_SERIAL) {
+  capNhatNgang(now);
+  capNhatDoc(now);
 
-    lanSerialCuoi = hienTai;
+  if (now - lastLCD >= CHU_KY_LCD) {
 
+    lastLCD = now;
+    hienThiLCD(now);
+  }
+
+  if (now - lastSerial >= CHU_KY_SERIAL) {
+
+    lastSerial = now;
     hienThiSerial();
   }
 }
